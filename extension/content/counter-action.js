@@ -1,11 +1,24 @@
 // counter-action.js
 
+var DPD_SAFETY = window.DPDSafety || {
+  escapeHtml: (value) => String(value == null ? '' : value).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch])),
+  safeHttpUrl: (value) => {
+    try {
+      const url = new URL(String(value || ''));
+      return (url.protocol === 'http:' || url.protocol === 'https:') ? url.href : null;
+    } catch (err) {
+      return null;
+    }
+  }
+};
+
 class CounterActionEngine {
   constructor() {
     this.actionLog = [];
   }
 
   async executeCounterAction(element, patternType, confidence) {
+    patternType = String(patternType || 'UNKNOWN');
     console.log(`[DPD Engine] Action requested for: ${patternType}`, element);
     switch (patternType) {
       case 'PRE_TICKED_CONSENT':
@@ -78,6 +91,7 @@ class CounterActionEngine {
     element.style.opacity = '0.5';
 
     // Prevent duplicate warnings
+    if (!element.parentNode) return;
     const existing = element.parentNode.querySelector('.dpd-urgency-warning');
     if (existing) existing.remove();
 
@@ -93,7 +107,7 @@ class CounterActionEngine {
     badge.style.fontWeight = 'bold';
     badge.style.display = 'inline-block';
     badge.innerHTML = `⚠️ Manipulative urgency: Timer resets on refresh.`;
-    
+
     element.parentNode.insertBefore(badge, element.nextSibling);
   }
 
@@ -114,11 +128,14 @@ class CounterActionEngine {
 
   addVisualBadge(element, message) {
     console.log(`[DPD Action] ${message}`);
-    
+
+    if (!element.parentNode) return;
+
     // Remove duplicate action badge if already added
-    const targetKey = element.id || element.className || 'element';
-    const existing = element.parentNode.querySelector(`.dpd-action-badge[data-target="${targetKey}"]`);
-    if (existing) existing.remove();
+    const targetKey = String(element.id || element.className || 'element');
+    element.parentNode.querySelectorAll('.dpd-action-badge[data-target]').forEach((badge) => {
+      if (badge.getAttribute('data-target') === targetKey) badge.remove();
+    });
 
     const badge = document.createElement('div');
     badge.className = 'dpd-action-badge';
@@ -134,7 +151,7 @@ class CounterActionEngine {
     badge.style.fontWeight = 'bold';
     badge.style.fontFamily = 'system-ui, -apple-system, sans-serif';
     badge.innerText = message;
-    
+
     // Insert after element
     if (element.nextSibling) {
       element.parentNode.insertBefore(badge, element.nextSibling);
@@ -149,21 +166,41 @@ class CounterActionEngine {
 
   // ===== THE CROWN JEWEL: CANCEL JOURNEY PLANNER =====
   async planCancelJourney(currentUrl) {
-    // Send to backend for agentic planning
-    const response = await fetch('http://localhost:8000/api/plan-cancel-journey', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        url: currentUrl,
-        dom_snapshot: document.body.innerHTML.slice(0, 50000),
-        goal: 'Find the account cancellation or unsubscription path'
-      })
-    });
+    const payload = {
+      url: currentUrl,
+      dom_snapshot: document.body.innerHTML.slice(0, 50000),
+      goal: 'Find the account cancellation or unsubscription path'
+    };
 
-    const plan = await response.json();
+    let plan;
+    if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.sendMessage) {
+      plan = await new Promise((resolve) => {
+        chrome.runtime.sendMessage({ type: 'PLAN_CANCEL_JOURNEY', payload }, (response) => {
+          if (chrome.runtime.lastError) {
+            resolve({ error: chrome.runtime.lastError.message });
+          } else {
+            resolve(response);
+          }
+        });
+      });
+    } else {
+      const response = await fetch('http://localhost:8000/api/plan-cancel-journey', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (!response.ok) throw new Error(`Backend request failed (${response.status})`);
+      plan = await response.json();
+    }
+
+    if (!plan || !Array.isArray(plan.steps)) {
+      console.warn('[DPD] Cancel journey plan unavailable:', plan && plan.error ? plan.error : 'invalid response');
+      return;
+    }
+
     this.displayCancelJourneyMap(plan);
 
-    if (plan.auto_navigable && plan.confidence > 0.9) {
+    if (plan.auto_navigable === true && typeof plan.confidence === 'number' && plan.confidence > 0.9) {
       this.showAutoNavigatePrompt(plan);
     }
   }
@@ -173,38 +210,56 @@ class CounterActionEngine {
   }
 
   showAutoNavigatePrompt(plan) {
+    const steps = Array.isArray(plan.steps) ? plan.steps : [];
     const prompt = document.createElement('div');
     prompt.className = 'dpd-action-panel';
     prompt.innerHTML = `
-        <div class="dpd-panel-header"> 🛡️ Dark Pattern Destroyer — Cancel Path Found </div> 
-        <div class="dpd-panel-body"> 
-            <p>Found cancel path in <strong>${plan.steps.length} steps</strong></p> 
-            <p>We can auto-navigate for you, skipping all guilt-trip screens.</p> 
-            <button id="dpd-auto-cancel">🚀 Auto-Cancel Now</button> 
-            <button id="dpd-show-steps">📍 Show Me the Path</button> 
+        <div class="dpd-panel-header"> 🛡️ Dark Pattern Destroyer — Cancel Path Found </div>
+        <div class="dpd-panel-body">
+            <p>Found cancel path in <strong>${DPD_SAFETY.escapeHtml(steps.length)} steps</strong></p>
+            <p>We can auto-navigate for you, skipping all guilt-trip screens.</p>
+            <button id="dpd-auto-cancel">🚀 Auto-Cancel Now</button>
+            <button id="dpd-show-steps">📍 Show Me the Path</button>
         </div>`;
     document.body.appendChild(prompt);
 
     document.getElementById('dpd-auto-cancel').onclick = () => {
-      this.executeAutoCancel(plan.steps);
+      this.executeAutoCancel(steps);
     };
   }
 
   async executeAutoCancel(steps) {
-    for (const step of steps) {
+    if (!Array.isArray(steps)) return;
+    for (const step of steps.slice(0, 20)) {
+      if (!step || typeof step !== 'object') continue;
       await this.delay(800); // Human-like pacing
 
       switch (step.action) {
-        case 'CLICK':
-          const el = document.querySelector(step.selector) || this.findByText(step.text);
+        case 'CLICK': {
+          let el = null;
+          if (typeof step.selector === 'string' && step.selector) {
+            try {
+              el = document.querySelector(step.selector);
+            } catch (err) {
+              el = null;
+            }
+          }
+          if (!el && typeof step.text === 'string' && step.text) {
+            el = this.findByText(step.text);
+          }
           if (el) el.click();
           break;
-        case 'NAVIGATE':
-          window.location.href = step.url;
+        }
+        case 'NAVIGATE': {
+          const target = DPD_SAFETY.safeHttpUrl(step.url);
+          if (target) window.location.href = target;
           break;
-        case 'WAIT':
-          await this.delay(step.duration);
+        }
+        case 'WAIT': {
+          const duration = Number.isFinite(Number(step.duration)) ? Math.min(Math.max(Number(step.duration), 0), 10000) : 0;
+          await this.delay(duration);
           break;
+        }
       }
     }
   }
@@ -212,6 +267,8 @@ class CounterActionEngine {
   delay(ms) { return new Promise(res => setTimeout(res, ms)); }
 
   findByText(text) {
-      return Array.from(document.querySelectorAll('button, a')).find(el => el.innerText.includes(text));
+      const needle = String(text || '');
+      if (!needle) return null;
+      return Array.from(document.querySelectorAll('button, a')).find(el => el.innerText.includes(needle));
   }
 }

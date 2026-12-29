@@ -1,15 +1,12 @@
 {
   "manifest_version": 3,
   "name": "Dark Pattern Destroyer",
-  "version": "1.0.0",
-  "description": "AI-powered protection against manipulative web design",
+  "version": "1.0.1",
+  "description": "Local-first protection against manipulative web design",
   "permissions": [
     "activeTab",
     "storage",
-    "scripting",
-    "notifications",
-    "alarms",
-    "tabs"
+    "alarms"
   ],
   "host_permissions": ["<all_urls>"],
   "background": {
@@ -20,6 +17,7 @@
     {
       "matches": ["<all_urls>"],
       "js": [
+        "content/safety.js",
         "content/pattern-classifier.js",
         "content/dom-analyzer.js",
         "content/mutation-watcher.js",

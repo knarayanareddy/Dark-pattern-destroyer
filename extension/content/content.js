@@ -1,5 +1,9 @@
 // content.js
 
+var DPD_SAFETY = window.DPDSafety || {
+    escapeHtml: (value) => String(value == null ? '' : value).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]))
+};
+
 let overlay = null;
 let engine = null;
 
@@ -88,8 +92,9 @@ async function analyzeElementWithVision(element) {
 
 // Intercept the flagElement from dom-analyzer.js to add UI annotations
 window.flagElement = (el, type, severity) => {
+    type = String(type || 'UNKNOWN');
     if (overlay) {
-        overlay.addAnnotation(el, type, severity, `Detected potential ${type.replace(/_/g, ' ')}. Severity: ${severity}.`);
+        overlay.addAnnotation(el, type, severity, `Detected potential ${type.replace(/_/g, ' ')}. Severity: ${String(severity || 'LOW')}.`);
     }
     
     // Auto-neutralize if settings allow
@@ -389,7 +394,7 @@ async function runAIVisionScan() {
 
     } catch (error) {
         console.error("[DPD] AI Vision Scan failed:", error);
-        toast.innerHTML = `🛡️ <strong>AI Visual Scan</strong><br><span style="color: #ff4444;">Analysis failed: ${error.message}</span>`;
+        toast.innerHTML = `🛡️ <strong>AI Visual Scan</strong><br><span style="color: #ff4444;">Analysis failed: ${DPD_SAFETY.escapeHtml(error && error.message ? error.message : 'Unknown error')}</span>`;
         setTimeout(() => toast.remove(), 3000);
     } finally {
         if (overlay) overlay.updateHUDStats();
