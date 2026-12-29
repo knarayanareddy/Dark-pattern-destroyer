@@ -1,5 +1,10 @@
 // overlay-ui.js
 
+var DPD_SAFETY = window.DPDSafety || {
+  escapeHtml: (value) => String(value == null ? '' : value).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch])),
+  normalizeSeverity: (value) => (['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'].includes(String(value || '').toUpperCase()) ? String(value).toUpperCase() : 'LOW')
+};
+
 class DarkPatternOverlay {
   constructor() {
     this.activeAnnotations = new Map();
@@ -74,18 +79,20 @@ class DarkPatternOverlay {
   addAnnotation(element, patternType, severity, message) {
     // Prevent duplicate annotations on the same element
     if (this.activeAnnotations.has(element)) {
-        return;
+      return;
     }
 
+    patternType = String(patternType || 'UNKNOWN');
+    severity = DPD_SAFETY.normalizeSeverity(severity);
     element.classList.add(`dpd-flagged-${severity.toLowerCase()}`);
 
     const tooltip = document.createElement('div');
     tooltip.className = `dpd-tooltip dpd-severity-${severity.toLowerCase()}`;
     tooltip.innerHTML = `
       <div class="dpd-tooltip-header" style="font-weight: 800; font-size: 13px; margin-bottom: 6px; color: #ff4444;">
-        ⚠️ ${patternType.replace(/_/g, ' ')}
+        ⚠️ ${DPD_SAFETY.escapeHtml(patternType.replace(/_/g, ' '))}
       </div>
-      <div class="dpd-tooltip-body" style="font-size: 11px; line-height: 1.4; color: #444; margin-bottom: 8px;">${message}</div>
+      <div class="dpd-tooltip-body" style="font-size: 11px; line-height: 1.4; color: #444; margin-bottom: 8px;">${DPD_SAFETY.escapeHtml(message)}</div>
       <div class="dpd-tooltip-actions" style="display: flex; gap: 6px;">
         <button class="dpd-btn-action" style="flex: 1; background: #e91e63; color: white; border: none; font-size: 10px; padding: 4px; border-radius: 4px; cursor: pointer; font-weight: bold;">🛡️ Fix This</button>
         <button class="dpd-btn-info" style="background: #e0e0e0; color: #333; border: none; font-size: 10px; padding: 4px; border-radius: 4px; cursor: pointer;">ℹ️ Details</button>
@@ -184,7 +191,7 @@ class DarkPatternOverlay {
     modal.innerHTML = `
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 16px;">
         <h2 style="margin:0; font-size: 20px; font-weight:800; color:#e91e63;">🛡️ Dark Pattern Report</h2>
-        <span style="font-size: 11px; background:#333; padding: 4px 8px; border-radius: 20px; color:#aaa;">${window.location.hostname}</span>
+        <span style="font-size: 11px; background:#333; padding: 4px 8px; border-radius: 20px; color:#aaa;">${DPD_SAFETY.escapeHtml(window.location.hostname)}</span>
       </div>
       <p style="font-size: 13px; color:#aaa; margin-bottom: 20px;">
         Trust Score: <span style="font-weight:800; font-size:16px; color:${this.calculateTrustScore(allPatterns) > 70 ? '#00ff88' : '#ffaa00'};">${this.calculateTrustScore(allPatterns)}/100</span>
@@ -192,16 +199,19 @@ class DarkPatternOverlay {
       
       <div class="dpd-pattern-list" style="display:flex; flex-direction:column; gap:12px; margin-bottom:24px; max-height: 40vh; overflow-y:auto; padding-right:6px;">
         ${allPatterns.length === 0 ? '<div style="text-align:center; padding:20px; color:#777; font-size:13px;">No active patterns detected. Excellent!</div>' : 
-        allPatterns.map(p => `
-          <div class="dpd-pattern-item" style="background:#1e1e1e; padding:12px; border-radius:8px; border-left: 4px solid ${p.severity === 'CRITICAL' ? '#ff4444' : p.severity === 'HIGH' ? '#ffaa00' : '#4444ff'};">
+        allPatterns.map(p => {
+          const sev = DPD_SAFETY.normalizeSeverity(p.severity);
+          const sevColor = sev === 'CRITICAL' ? '#ff4444' : sev === 'HIGH' ? '#ffaa00' : '#4444ff';
+          return `
+          <div class="dpd-pattern-item" style="background:#1e1e1e; padding:12px; border-radius:8px; border-left: 4px solid ${sevColor};">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-              <span style="font-weight:700; font-size:12px; text-transform:uppercase; color:#fff;">${p.type.replace(/_/g, ' ')}</span>
-              <span style="font-size:9px; background:${p.severity === 'CRITICAL' ? '#ff4444' : p.severity === 'HIGH' ? '#ffaa00' : '#4444ff'}; color:white; padding:2px 6px; border-radius:4px; font-weight:700;">${p.severity}</span>
+              <span style="font-weight:700; font-size:12px; text-transform:uppercase; color:#fff;">${DPD_SAFETY.escapeHtml(String(p.type || 'UNKNOWN').replace(/_/g, ' '))}</span>
+              <span style="font-size:9px; background:${sevColor}; color:white; padding:2px 6px; border-radius:4px; font-weight:700;">${sev}</span>
             </div>
-            <div style="font-size:11px; color:#ccc; margin-bottom:8px;">${p.description}</div>
-            <button class="dpd-fix-single-btn" data-id="${p.id}" style="background:#e91e63; color:white; border:none; padding:4px 8px; border-radius:4px; font-size:10px; cursor:pointer; font-weight:bold;">🛡️ Neutralize Element</button>
-          </div>
-        `).join('')}
+            <div style="font-size:11px; color:#ccc; margin-bottom:8px;">${DPD_SAFETY.escapeHtml(p.description)}</div>
+            <button class="dpd-fix-single-btn" data-id="${DPD_SAFETY.escapeHtml(p.id)}" style="background:#e91e63; color:white; border:none; padding:4px 8px; border-radius:4px; font-size:10px; cursor:pointer; font-weight:bold;">🛡️ Neutralize Element</button>
+          </div>`;
+        }).join('')}
       </div>
       
       <div class="dpd-report-actions" style="display:flex; gap:10px; border-top:1px solid #333; padding-top:16px;">

@@ -1,26 +1,33 @@
 # vision_analyzer.py — Local Ollama Multimodal Scanner
-import httpx
+import base64
+import binascii
+import logging
+import os
 import re
 import json
-import base64
+
+import httpx
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional
 from yolo_detector import DarkPatternYOLODetector
+from validation import MAX_HTML_CONTEXT_LENGTH, MAX_SCREENSHOT_BYTES, is_http_url
 
 router = APIRouter()
 
 # Instantiate singleton visual object detector
 yolo_detector = DarkPatternYOLODetector()
 
-OLLAMA_URL = "http://localhost:11434/api/chat"
-VISION_MODEL = "llama3.2-vision:latest" # Explicitly use the pulled latest tag
+logger = logging.getLogger("dpd.vision")
+
+OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434/api/chat")
+VISION_MODEL = os.getenv("VISION_MODEL", "llama3.2-vision:latest")
 
 class VisionAnalysisRequest(BaseModel):
-    screenshot: str  # data:image/png;base64,...
-    page_url: str
+    screenshot: str = Field(min_length=32, max_length=MAX_SCREENSHOT_BYTES * 2)
+    page_url: str = Field(min_length=1, max_length=2048)
     element_bounds: Optional[dict] = None
-    html_context: Optional[str] = None
+    html_context: Optional[str] = Field(default=None, max_length=MAX_HTML_CONTEXT_LENGTH)
 
 DARK_PATTERN_SYSTEM_PROMPT = """You are an expert dark pattern detection system. 
 Analyze the provided UI screenshot and the surrounding HTML context, then classify any dark patterns present.
@@ -46,6 +53,19 @@ You MUST respond in strict raw JSON format containing these exact keys. Do not i
 
 @router.post("/analyze-vision")
 async def analyze_vision(request: VisionAnalysisRequest):
+    if not is_http_url(request.page_url):
+        raise HTTPException(status_code=400, detail="page_url must be an http(s) URL")
+
+    if not re.match(r'^data:image/(png|jpe?g|webp);base64,', request.screenshot, re.IGNORECASE):
+        raise HTTPException(status_code=400, detail="screenshot must be a PNG, JPEG, or WebP data URL")
+    base64_image = re.sub(r'^data:image/[^;]+;base64,', '', request.screenshot, flags=re.IGNORECASE)
+    try:
+        image_bytes = base64.b64decode(base64_image, validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(status_code=400, detail="screenshot contains invalid base64")
+    if len(image_bytes) > MAX_SCREENSHOT_BYTES:
+        raise HTTPException(status_code=413, detail="screenshot exceeds size limit")
+
     try:
         import pattern_db
         
@@ -59,12 +79,8 @@ async def analyze_vision(request: VisionAnalysisRequest):
             print(f"[Ollama Vision Cache] Returning cached result for {request.page_url}")
             return cached_result
             
-        # 3. Cleanse base64 prefix
-        base64_image = re.sub(r'^data:image/.+;base64,', '', request.screenshot)
-
-        # 3a. Execute Tier 2 YOLO/Fallback visual target scan
+        # 3. Execute Tier 2 YOLO/Fallback visual target scan
         try:
-            image_bytes = base64.b64decode(base64_image)
             detections = yolo_detector.detect(
                 screenshot_bytes=image_bytes, 
                 html_context=request.html_context, 
@@ -146,15 +162,15 @@ async def analyze_vision(request: VisionAnalysisRequest):
             
             return classification_data
 
-    except Exception as e:
-        print(f"[Ollama Vision Error]: {str(e)}")
-        # Fallback to a safe negative if model fails
+    except Exception:
+        logger.exception("Ollama vision analysis failed")
+        # Fallback to a safe negative without leaking backend details
         return {
             "is_dark_pattern": False,
             "pattern_type": None,
             "confidence": 0.0,
             "affected_element_description": "Failed to analyze locally",
-            "user_impact": str(e),
+            "user_impact": "Local vision analysis is unavailable. Proceed with caution.",
             "bypass_strategy": "Proceed with caution",
             "regulatory_violation": None
         }

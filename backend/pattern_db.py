@@ -42,6 +42,10 @@ def init_db():
     
     conn.commit()
     conn.close()
+    try:
+        os.chmod(DB_PATH, 0o600)
+    except OSError:
+        pass
     print(f"[DPD DB] SQLite database initialized at: {DB_PATH}")
 
 def add_reported_pattern(url: str, pattern_type: str, severity: str, description: str, confidence: float, html_context: str):
@@ -110,9 +114,8 @@ def cache_vision_result(dom_hash: str, result: dict):
         conn.close()
 
 def compute_dom_hash(html_context: str) -> str:
-    """Utility function to generate a stable MD5 hash from HTML context text."""
+    """Generate a stable content hash from HTML context text for the local cache."""
     if not html_context:
         return "empty_context"
-    # Normalize context slightly by stripping leading/trailing whitespace
     normalized = html_context.strip()
-    return hashlib.md5(normalized.encode('utf-8')).hexdigest()
+    return hashlib.sha256(normalized.encode('utf-8')).hexdigest()
